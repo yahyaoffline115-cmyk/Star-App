@@ -107,6 +107,8 @@ npm install
 npm run dev                          # http://localhost:5173
 ```
 
+Or run `npm run build`, and the API serves the built dashboard at http://localhost:8000.
+
 ## Tests
 
 ```bash
@@ -119,21 +121,27 @@ The tests cover double-entry balance, idempotent retries, key conflicts, decline
 
 ## Deploy
 
-- **Database:** a free Postgres database on [Neon](https://neon.tech). Copy its connection string.
-- **API:** [Render](https://render.com), using `render.yaml`. Set `DATABASE_URL` to the Neon connection string and `CORS_ORIGINS` to the dashboard's URL.
-- **Dashboard:** [Vercel](https://vercel.com), with the root directory set to `frontend` and `VITE_API_URL` set to the API's URL.
+Star runs as one free web service on [Render](https://render.com). The API serves the dashboard from the same address, so there is nothing else to host.
+
+1. On Render, choose **New → Blueprint** and pick this repo. Render reads `render.yaml`.
+2. Click **Apply**. The build installs the API, builds the dashboard and starts the server.
+
+If `backend/model` has no trained model yet, the build trains a stand-in on generated data, and the dashboard labels it as fake data.
+
+The free plan's disk is temporary, so the demo uses SQLite and starts fresh whenever the server wakes up. To keep data, set `DATABASE_URL` to a Postgres connection string, for example from a free [Neon](https://neon.tech) database.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `DATABASE_URL` | SQLite file `backend/star.db` | Postgres connection string in production. |
+| `DATABASE_URL` | SQLite file `backend/star.db` | Postgres connection string, to keep data. |
 | `MODEL_DIR` | `backend/model` | Trained model, metrics and replay set. |
-| `CORS_ORIGINS` | `http://localhost:5173` | Comma-separated sites allowed to call the API. |
+| `WEB_DIR` | `frontend/dist` | The built dashboard, served at `/` when it exists. |
+| `CORS_ORIGINS` | `http://localhost:5173` | Comma-separated sites allowed to call the API from another address. |
 | `REPLAY` | `on` | Replay held-out transactions as live traffic. |
 | `REPLAY_PER_SECOND` | `1.2` | Average replayed payments per second. |
 | `SANDBOX` | `on` | Allow threshold changes and resets from the dashboard. |
 | `MAX_PAYMENTS` | `50000` | The sandbox starts over after this many payments. `0` turns this off. |
 
-Live traffic only flows while someone has the dashboard open, so an idle server writes nothing to the database. The free Render plan sleeps when idle, so the first visit can take up to a minute, and the dashboard reconnects by itself.
+Live traffic only flows while someone has the dashboard open, so an idle server writes nothing. The free plan sleeps when idle, so the first visit can take up to a minute.
 
 ## Limits
 

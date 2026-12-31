@@ -29,6 +29,8 @@ class Settings:
     max_payments: int = int(os.getenv("MAX_PAYMENTS", "50000"))
     # Sandbox mode allows reset and threshold changes from the web app.
     sandbox: bool = os.getenv("SANDBOX", "on").lower() == "on"
+    # The built dashboard (npm run build). When it exists, the API serves it from the same address.
+    web_dir: Path = Path(os.getenv("WEB_DIR", str(BACKEND_DIR.parent / "frontend" / "dist")))
 
 
 settings = Settings()
