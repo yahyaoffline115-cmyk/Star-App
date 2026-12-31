@@ -192,6 +192,7 @@ h1 { font-family: var(--display); font-size: clamp(40px, 5.4vw, 60px); line-heig
 .toast.tone-amber { background: rgba(70, 42, 6, 0.94); }
 .toast.tone-gray { background: rgba(40, 40, 46, 0.94); }
 .boot { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 24px; }
+.boot-note { max-width: 380px; line-height: 1.5; }
 
 @media (max-width: 720px) {
   .page { padding: 28px 18px 40px; }

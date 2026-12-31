@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, streamUrl } from './api';
+import { count } from './format';
 
 const FEED_SIZE = 8;
 const FLOW_LIMIT = 10;
@@ -15,6 +16,7 @@ const KNOWN_LIMIT = 600;
  */
 export function useStar() {
   const [ready, setReady] = useState(false);
+  const [waking, setWaking] = useState(false);
   const [error, setError] = useState(null);
   const [connection, setConnection] = useState('connecting');
   const [accounts, setAccounts] = useState([]);
@@ -133,7 +135,9 @@ export function useStar() {
         setBooks(ev.summary.books);
       } else if (ev.type === 'reset') {
         userPicked.current = false;
+        points.current = [];
         load().catch((e) => setError(e.message));
+        if (ev.reason === 'limit') notify(`The sandbox started fresh after ${count(ev.limit)} payments, so its free database never fills up.`, 'blue');
       }
     }
     const cutoff = nowPerf - POINT_WINDOW_MS;
@@ -169,12 +173,25 @@ export function useStar() {
     const update = reviewed.find((t) => t.id === current);
     if (update) setSelected(update);
     else if (!userPicked.current && held.length) select(held[held.length - 1], false);
-  }, [load, select]);
+  }, [load, select, notify]);
 
   useEffect(() => {
     let source;
     let wasDown = false;
-    load().catch((e) => setError(e.message));
+    let stopped = false;
+    let retryTimer = 0;
+    // Free hosting sleeps when idle and can take a while to wake, so keep trying instead of giving up.
+    const boot = async (attempt = 0) => {
+      try {
+        await load();
+      } catch (e) {
+        if (stopped) return;
+        setError(e.message);
+        retryTimer = setTimeout(() => boot(attempt + 1), Math.min(10_000, 1500 * (attempt + 1)));
+      }
+    };
+    const wakingTimer = setTimeout(() => setWaking(true), 3000);
+    boot();
     const connect = () => {
       source = new EventSource(streamUrl());
       source.onopen = () => {
@@ -196,6 +213,9 @@ export function useStar() {
       api('/v1/ledger/check').then(setBooks).catch(() => {});
     }, 8000);
     return () => {
+      stopped = true;
+      clearTimeout(retryTimer);
+      clearTimeout(wakingTimer);
       source && source.close();
       clearInterval(booksTimer);
       cancelAnimationFrame(frame.current);
@@ -271,7 +291,7 @@ export function useStar() {
   const lookup = useCallback((id) => known.current.get(id) || null, []);
 
   return {
-    ready, error, connection, accounts, stats, books, settings, model, feed, queue, flows, selected, stress, toast,
+    ready, waking, error, connection, accounts, stats, books, settings, model, feed, queue, flows, selected, stress, toast,
     points, lookup, select, setThreshold, togglePause, simulate, retryLast, review, runStress, reset,
   };
 }

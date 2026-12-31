@@ -30,20 +30,20 @@ export default function App() {
   const { lookup, select } = star;
   const pickFromChart = useCallback((t) => select(t), [select]);
 
-  if (star.error && !star.ready) {
-    return (
-      <div className="boot">
-        <StarMark size={44} />
-        <p>Can't reach the Star API right now.</p>
-        <p className="muted small">{star.error}</p>
-      </div>
-    );
-  }
   if (!star.ready) {
     return (
       <div className="boot">
         <StarMark size={44} />
-        <p className="muted">Connecting to Star…</p>
+        {star.waking ? (
+          <>
+            <p>Waking up the server…</p>
+            <p className="muted small boot-note">
+              Star runs on free hosting that sleeps when nobody is using it, so the first visit can take up to a minute. This page connects by itself.
+            </p>
+          </>
+        ) : (
+          <p className="muted">Connecting to Star…</p>
+        )}
       </div>
     );
   }
@@ -93,7 +93,7 @@ export default function App() {
               </div>
               <div className="kpi">
                 <span className="kpi-label">Waiting for review</span>
-                <AnimatedNumber className="kpi-value num" value={queue.length} format={fmtCount} />
+                <AnimatedNumber className="kpi-value num" value={stats?.held ?? queue.length} format={fmtCount} />
                 <span className="muted small">{count(stats?.false_alarms)} false alarms so far</span>
               </div>
               <div className="kpi">
@@ -178,7 +178,7 @@ export default function App() {
 
         <footer className="footer">
           <span className="muted small">
-            Data: Credit Card Fraud Detection, Machine Learning Group at ULB, via Kaggle (Database Contents License). Customers and merchants are made up.
+            Data: Credit Card Fraud Detection dataset by Worldline and the Machine Learning Group at ULB, via Kaggle. Customers and merchants are made up.
           </span>
           {settings.sandbox && (
             <button type="button" className="btn btn-link" onClick={star.reset}>
