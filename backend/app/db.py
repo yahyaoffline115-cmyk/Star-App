@@ -111,3 +111,9 @@ SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 def init_db(bind=None) -> None:
     Base.metadata.create_all(bind or engine)
+
+
+def reset_tables(bind=None) -> None:
+    """Sandbox only: drop every table and create them again, empty."""
+    Base.metadata.drop_all(bind or engine)
+    init_db(bind)

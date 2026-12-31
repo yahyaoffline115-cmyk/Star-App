@@ -24,6 +24,9 @@ class Settings:
     # Live traffic: real held-out transactions replayed as new payments.
     replay_enabled: bool = os.getenv("REPLAY", "on").lower() == "on"
     replay_per_second: float = float(os.getenv("REPLAY_PER_SECOND", "1.2"))
+    # The public sandbox starts fresh after this many card payments, so a free database never
+    # fills up. 0 turns the limit off. Outside the sandbox nothing is ever wiped.
+    max_payments: int = int(os.getenv("MAX_PAYMENTS", "50000"))
     # Sandbox mode allows reset and threshold changes from the web app.
     sandbox: bool = os.getenv("SANDBOX", "on").lower() == "on"
 

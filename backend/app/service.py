@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from sqlalchemy import select
 
 from . import accounts, ledger
-from .db import Account, Transfer
+from .db import Account, Transfer, reset_tables
 from .scoring import Scorer, engineer
 from .stream import Broadcaster
 
@@ -133,6 +133,22 @@ class Engine:
         accounts.seed(self.session_factory)
         self.refresh_names()
         self.rebuild_stats()
+
+    def start_over(self) -> None:
+        """Sandbox only: empty the ledger and seed fresh accounts. Waits for a running stress test."""
+        if not self.sandbox:
+            raise ledger.NotAllowed("Reset is only allowed in the sandbox")
+        with self._stress_lock:
+            was_paused, self.paused = self.paused, True
+            try:
+                reset_tables()
+                self.cursor = 0
+                self.start()
+            finally:
+                self.paused = was_paused
+
+    def over_limit(self, max_payments: int) -> bool:
+        return self.sandbox and max_payments > 0 and self.stats.payments >= max_payments
 
     def refresh_names(self) -> None:
         with self.session_factory() as session:

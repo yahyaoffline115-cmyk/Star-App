@@ -13,19 +13,29 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from . import ledger
-from .db import Account, Base, SessionLocal, Transfer, engine as db_engine, init_db
+from .db import Account, SessionLocal, Transfer, init_db
 from .service import Engine
 from .settings import settings
 
 
+async def start_over(e: Engine, reason: str) -> None:
+    await run_in_threadpool(e.start_over)
+    e.broadcaster.publish({"type": "reset", "reason": reason, "limit": settings.max_payments})
+
+
 async def replay_loop(app: FastAPI) -> None:
-    """Live traffic: replay held-out real transactions, arriving at random like real payments."""
+    """Live traffic: replay held-out real transactions, arriving at random like real payments.
+
+    Traffic only flows while someone has the dashboard open, so an idle server writes nothing.
+    """
     eng: Engine = app.state.engine
     while True:
         await asyncio.sleep(random.expovariate(settings.replay_per_second))
-        if eng.paused:
+        if eng.paused or not eng.broadcaster.subscribers:
             continue
         try:
+            if eng.over_limit(settings.max_payments):
+                await start_over(eng, "limit")
             await run_in_threadpool(eng.replay_step)
         except Exception as exc:  # keep the stream alive through one bad step
             print("replay step failed:", exc)
@@ -265,17 +275,5 @@ def update_settings(body: SettingsBody, request: Request):
 @app.post("/v1/reset")
 async def reset(request: Request):
     """Sandbox only: wipe the ledger and start over with fresh accounts."""
-    e = eng(request)
-    if not e.sandbox:
-        raise HTTPException(403, "Reset is only allowed in the sandbox")
-    was_paused, e.paused = e.paused, True
-
-    def wipe():
-        Base.metadata.drop_all(db_engine)
-        init_db()
-        e.start()
-
-    await run_in_threadpool(wipe)
-    e.paused = was_paused
-    e.broadcaster.publish({"type": "reset"})
+    await start_over(eng(request), "manual")
     return {"ok": True}

@@ -36,6 +36,10 @@ class NotFound(LedgerError):
     status_code = 404
 
 
+class NotAllowed(LedgerError):
+    status_code = 403
+
+
 @dataclass
 class TransferRequest:
     idempotency_key: str

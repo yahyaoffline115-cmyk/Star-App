@@ -56,3 +56,22 @@ def test_api_payment_is_retry_safe(star):
         if held["status"] == "held":
             assert client.post(f"/v1/transfers/{held['id']}/reject").json()["status"] == "rejected"
         assert client.get("/v1/ledger/check").json()["balanced"]
+
+
+def test_sandbox_starts_over_when_full(star):
+    from sqlalchemy import func, select
+
+    from app.db import Transfer
+
+    for _ in range(6):
+        star.replay_step()
+    assert star.over_limit(6)
+    assert not star.over_limit(7) and not star.over_limit(0)
+    star.start_over()
+    assert star.stats.payments == 0
+    with SessionLocal() as s:
+        payments = s.scalar(select(func.count()).select_from(Transfer).where(Transfer.kind == "card_payment"))
+        assert payments == 0
+        assert ledger.check(s)["balanced"]
+    star.sandbox = False
+    assert not star.over_limit(1)
