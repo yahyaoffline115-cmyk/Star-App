@@ -93,7 +93,7 @@ pip install -r requirements-dev.txt
 uvicorn app.main:app --reload        # http://localhost:8000
 ```
 
-The trained model is already in `backend/model`. To train it again, download `creditcard.csv` from Kaggle into `data/` (the dataset is not in this repo), then run:
+The server loads the trained model from `backend/model`. To train it, download `creditcard.csv` from Kaggle into `data/` (the dataset is not in this repo), then run:
 
 ```bash
 python ml/train.py --data ../data/creditcard.csv
@@ -143,6 +143,6 @@ Live traffic only flows while someone has the dashboard open, so an idle server 
 
 ## Data and credit
 
-The dataset was collected and analyzed by Worldline and the Machine Learning Group at ULB (Université Libre de Bruxelles) and is published on [Kaggle](https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud). The full CSV is not in this repo. `backend/model/replay.csv` holds the held-out test transactions used for the live replay.
+The dataset was collected and analyzed by Worldline and the Machine Learning Group at ULB (Université Libre de Bruxelles) and is published on [Kaggle](https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud). The full CSV is not in this repo. Training writes `backend/model/replay.csv`, a sample of held-out test transactions used for the live replay.
 
 Andrea Dal Pozzolo, Olivier Caelen, Reid A. Johnson and Gianluca Bontempi. *Calibrating Probability with Undersampling for Unbalanced Classification.* In Symposium on Computational Intelligence and Data Mining (CIDM), IEEE, 2015.
