@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.db
+*.db-wal
+*.db-shm
+
+# Data: download creditcard.csv from Kaggle yourself (see README). Never commit it.
+data/
+*.zip
+backend/tests/fixture.csv
+backend/tests/model_fixture/
+
+# Web
+frontend/node_modules/
+frontend/dist/
+.env
+.env.*
+!.env.example
+
+# Editors and OS
+.DS_Store
+.vscode/
+.idea/

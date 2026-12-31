@@ -1,0 +1,6 @@
+fastapi==0.115.14
+uvicorn[standard]==0.32.1
+sqlalchemy==2.0.59
+psycopg[binary]==3.2.13
+lightgbm==4.7.0
+numpy==2.6.0
