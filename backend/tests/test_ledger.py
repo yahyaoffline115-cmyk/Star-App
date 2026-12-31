@@ -63,7 +63,7 @@ def test_not_enough_money_is_declined_and_nothing_moves(star):
 
 
 def test_risky_payment_is_held_until_reviewed(star):
-    held = ledger.submit(SessionLocal, req("k-held"), ledger.Decision(score=0.97, hold=True)).transfer
+    held = ledger.submit(SessionLocal, req("k-held"), ledger.Decision(score=0.97, action="hold")).transfer
     assert held.status == "held"
     assert balances()["c_amina"] == accounts.OPENING_DEPOSIT
     approved = ledger.review(SessionLocal, held.id, approve=True)
@@ -74,7 +74,7 @@ def test_risky_payment_is_held_until_reviewed(star):
 
 
 def test_rejected_payment_never_moves_money(star):
-    held = ledger.submit(SessionLocal, req("k-rej"), ledger.Decision(score=0.9, hold=True)).transfer
+    held = ledger.submit(SessionLocal, req("k-rej"), ledger.Decision(score=0.9, action="hold")).transfer
     rejected = ledger.review(SessionLocal, held.id, approve=False)
     assert rejected.status == "rejected"
     assert balances()["c_amina"] == accounts.OPENING_DEPOSIT

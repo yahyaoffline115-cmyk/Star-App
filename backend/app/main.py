@@ -5,6 +5,7 @@ import json
 import random
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from . import ledger
+from . import ledger, rules, webhooks
 from .db import Account, SessionLocal, Transfer, init_db
 from .service import Engine
 from .settings import settings
@@ -42,16 +43,62 @@ async def replay_loop(app: FastAPI) -> None:
             print("replay step failed:", exc)
 
 
+async def chargeback_loop(app: FastAPI) -> None:
+    """Frauds that got through come back as chargebacks once the cardholder notices."""
+    eng: Engine = app.state.engine
+    while True:
+        await asyncio.sleep(3)
+        try:
+            await run_in_threadpool(eng.sweep_chargebacks)
+        except Exception as exc:
+            print("chargeback sweep failed:", exc)
+
+
+async def relay_tick(eng: Engine, client: httpx.AsyncClient) -> int:
+    """One pass of the webhook relay: fan out new events, send what's due, record the answers."""
+    await run_in_threadpool(eng.relay.fan_out)
+    due = await run_in_threadpool(eng.relay.claim_due)
+    if not due:
+        return 0
+    results = await asyncio.gather(*(webhooks.send(client, out) for out in due))
+    changed = await run_in_threadpool(eng.relay.record, list(results))
+    await run_in_threadpool(eng.publish_webhooks, changed)
+    return len(changed)
+
+
+async def relay_loop(app: FastAPI) -> None:
+    eng: Engine = app.state.engine
+    # trust_env=False: deliveries go straight to the merchant, never through a proxy.
+    async with httpx.AsyncClient(timeout=httpx.Timeout(5.0), trust_env=False) as client:
+        while True:
+            await asyncio.sleep(0.5)
+            try:
+                await relay_tick(eng, client)
+            except Exception as exc:
+                print("webhook relay failed:", exc)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db()
-    eng = Engine(SessionLocal, settings.model_dir, sandbox=settings.sandbox)
+    init_db(sandbox=settings.sandbox)
+    eng = Engine(
+        SessionLocal,
+        settings.model_dir,
+        sandbox=settings.sandbox,
+        chargeback_after_seconds=settings.chargeback_after_seconds,
+        chargeback_fee_cents=settings.chargeback_fee_cents,
+        webhook_base_url=settings.webhook_base_url,
+    )
     await run_in_threadpool(eng.start)
     eng.broadcaster.attach(asyncio.get_running_loop())
     app.state.engine = eng
-    task = asyncio.create_task(replay_loop(app)) if settings.replay_enabled else None
+    tasks = []
+    if settings.replay_enabled:
+        tasks += [asyncio.create_task(replay_loop(app)), asyncio.create_task(chargeback_loop(app))]
+    if settings.webhooks_enabled:
+        tasks.append(asyncio.create_task(relay_loop(app)))
     yield
-    if task:
+    for task in tasks:
         task.cancel()
 
 
@@ -99,8 +146,29 @@ def overview(request: Request):
         "review_queue": [e.summarize(t) for t in held],
         "stats": e.stats.snapshot(),
         "books": books,
-        "settings": {"threshold": round(e.threshold * 100, 2), "paused": e.paused, "sandbox": e.sandbox},
+        "settings": {
+            "threshold": round(e.threshold * 100, 2),
+            "paused": e.paused,
+            "sandbox": e.sandbox,
+            "chargeback_after_seconds": e.chargeback_after_seconds,
+            "chargeback_fee_cents": e.chargeback_fee_cents,
+        },
         "model": model_card(e),
+        "rules": e.rules_view(),
+        "rule_fields": rules_schema(),
+        "disputes": e.recent_reversals(),
+        "webhooks": e.webhooks_view(),
+    }
+
+
+def rules_schema() -> dict:
+    return {
+        "fields": [{"id": k, **v} for k, v in rules.FIELDS.items()],
+        "number_ops": list(rules.NUMBER_OPS),
+        "merchant_ops": list(rules.MERCHANT_OPS),
+        "actions": list(rules.ACTIONS),
+        "max_rules": rules.MAX_RULES,
+        "max_clauses": rules.MAX_CLAUSES,
     }
 
 
@@ -135,11 +203,18 @@ def list_accounts():
 
 @app.get("/v1/transfers/{transfer_id}")
 def get_transfer(transfer_id: int, request: Request):
-    with SessionLocal() as session:
-        t = session.get(Transfer, transfer_id)
-        if t is None:
-            raise HTTPException(404, "No such transfer")
-        return eng(request).summarize(t)
+    """One transfer. A card payment also lists its refunds and chargebacks, and what's left to refund."""
+    return eng(request).payment_detail(transfer_id)
+
+
+@app.get("/v1/rules")
+def list_rules(request: Request):
+    return {"rules": eng(request).rules_view(), **rules_schema()}
+
+
+@app.get("/v1/webhooks")
+def webhook_status(request: Request):
+    return eng(request).webhooks_view()
 
 
 @app.get("/v1/ledger/check")
@@ -242,6 +317,86 @@ async def approve(transfer_id: int, request: Request):
 async def reject(transfer_id: int, request: Request):
     e = eng(request)
     return e.summarize(await run_in_threadpool(e.review, transfer_id, False))
+
+
+class RefundBody(BaseModel):
+    # Leave out to refund everything that hasn't gone back yet.
+    amount_cents: int | None = Field(None, gt=0, le=100_000_000)
+
+
+@app.post("/v1/payments/{payment_id}/refund")
+async def refund(
+    payment_id: int, body: RefundBody, request: Request, idempotency_key: str = Header(min_length=8, max_length=80)
+):
+    """Give back all or part of a posted payment, as a new transfer. Retry-safe."""
+    e = eng(request)
+    r = await run_in_threadpool(e.refund, payment_id, body.amount_cents, idempotency_key)
+    return JSONResponse(
+        {"refund": e.summarize(r.transfer), "refundable_cents": r.refundable_cents},
+        headers={"Idempotent-Replayed": str(r.replayed).lower()},
+    )
+
+
+class Clause(BaseModel):
+    field: str
+    op: str
+    value: float | str
+
+
+class RuleBody(BaseModel):
+    name: str | None = Field(None, max_length=80)
+    action: str
+    clauses: list[Clause] = Field(min_length=1, max_length=rules.MAX_CLAUSES)
+
+
+@app.post("/v1/rules")
+async def add_rule(body: RuleBody, request: Request):
+    e = eng(request)
+    return await run_in_threadpool(e.add_rule, body.name, body.action, [c.model_dump() for c in body.clauses])
+
+
+class RuleToggle(BaseModel):
+    enabled: bool
+
+
+@app.patch("/v1/rules/{rule_id}")
+async def toggle_rule(rule_id: int, body: RuleToggle, request: Request):
+    e = eng(request)
+    await run_in_threadpool(e.set_rule_enabled, rule_id, body.enabled)
+    return {"rules": e.rules_view()}
+
+
+@app.delete("/v1/rules/{rule_id}")
+async def delete_rule(rule_id: int, request: Request):
+    e = eng(request)
+    await run_in_threadpool(e.delete_rule, rule_id)
+    return {"rules": e.rules_view()}
+
+
+class WebhookMode(BaseModel):
+    mode: str
+
+
+@app.patch("/v1/webhooks")
+async def set_merchant_mode(body: WebhookMode, request: Request):
+    """Sandbox only: make the demo merchant servers healthy, flaky or down."""
+    e = eng(request)
+    if not e.sandbox:
+        raise HTTPException(403, "Locked outside the sandbox")
+    if body.mode not in webhooks.DemoMerchants.MODES:
+        raise HTTPException(422, f"Mode must be one of: {', '.join(webhooks.DemoMerchants.MODES)}")
+    e.merchant_servers.mode = body.mode
+    view = await run_in_threadpool(e.webhooks_view)
+    e.broadcaster.publish({"type": "webhooks", "deliveries": [], **{k: view[k] for k in ("counts", "mode", "received")}})
+    return view
+
+
+@app.post("/demo/merchants/{merchant_id}/webhooks")
+async def demo_merchant_receiver(merchant_id: str, request: Request):
+    """A merchant's webhook endpoint, hosted here for the demo. Checks the signature, ignores repeats."""
+    body = await request.body()
+    status, payload = eng(request).merchant_servers.handle(merchant_id, body, request.headers.get(webhooks.SIGNATURE_HEADER))
+    return JSONResponse(payload, status_code=status)
 
 
 class StressBody(BaseModel):

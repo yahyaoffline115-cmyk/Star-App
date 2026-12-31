@@ -31,6 +31,13 @@ class Settings:
     sandbox: bool = os.getenv("SANDBOX", "on").lower() == "on"
     # The built dashboard (npm run build). When it exists, the API serves it from the same address.
     web_dir: Path = Path(os.getenv("WEB_DIR", str(BACKEND_DIR.parent / "frontend" / "dist")))
+    # A fraud that gets through comes back as a chargeback. In real life that takes weeks;
+    # the sandbox waits this many seconds. The merchant also pays a fee per chargeback.
+    chargeback_after_seconds: float = float(os.getenv("CHARGEBACK_AFTER_SECONDS", "30"))
+    chargeback_fee_cents: int = int(os.getenv("CHARGEBACK_FEE_CENTS", "1500"))
+    # Webhooks to the demo merchant servers, which this same server hosts at /demo/merchants.
+    webhooks_enabled: bool = os.getenv("WEBHOOKS", "on").lower() == "on"
+    webhook_base_url: str = os.getenv("WEBHOOK_BASE_URL", f"http://127.0.0.1:{os.getenv('PORT', '8000')}")
 
 
 settings = Settings()

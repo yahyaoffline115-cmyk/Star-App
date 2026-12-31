@@ -28,6 +28,7 @@ _ensure_stand_in_model()
 os.environ["DATABASE_URL"] = os.environ.get("STAR_TEST_DATABASE_URL", f"sqlite:///{_tmp}/test.db")
 os.environ["MODEL_DIR"] = str(HERE / "model_fixture")
 os.environ["REPLAY"] = "off"
+os.environ["WEBHOOKS"] = "off"
 os.environ["SANDBOX"] = "on"
 sys.path.insert(0, str(HERE.parent))
 
@@ -40,9 +41,9 @@ from app.settings import settings  # noqa: E402
 
 @pytest.fixture()
 def star():
-    """A fresh ledger with seeded accounts and the stand-in model."""
+    """A fresh ledger with seeded accounts, the default rules and the stand-in model."""
     Base.metadata.drop_all(engine)
     init_db()
-    eng = Engine(SessionLocal, settings.model_dir)
+    eng = Engine(SessionLocal, settings.model_dir, chargeback_after_seconds=30, chargeback_fee_cents=1500)
     eng.start()
     return eng
