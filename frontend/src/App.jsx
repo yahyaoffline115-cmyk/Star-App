@@ -1,13 +1,16 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { useCallback } from 'react';
 import AnimatedNumber from './components/AnimatedNumber';
+import Disputes from './components/Disputes';
 import Feed from './components/Feed';
 import FlowMap from './components/FlowMap';
 import ModelCard from './components/ModelCard';
 import PaymentDetail from './components/PaymentDetail';
 import ReviewQueue from './components/ReviewQueue';
 import RiskStream from './components/RiskStream';
+import Rules from './components/Rules';
 import StressTest from './components/StressTest';
+import Webhooks from './components/Webhooks';
 import { count, money } from './format';
 import { useStar } from './useStar';
 
@@ -27,8 +30,16 @@ function StarMark({ size = 28 }) {
 export default function App() {
   const star = useStar();
   const { stats, books, settings, model, queue, selected, connection } = star;
-  const { lookup, select } = star;
+  const { lookup, select, selectById } = star;
   const pickFromChart = useCallback((t) => select(t), [select]);
+  const pickPayment = useCallback(
+    (id) => {
+      selectById(id);
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      requestAnimationFrame(() => document.querySelector('.detail')?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' }));
+    },
+    [selectById],
+  );
 
   if (!star.ready) {
     return (
@@ -166,13 +177,28 @@ export default function App() {
 
         <div className="row">
           <Feed feed={star.feed} selectedId={selected?.id} onPick={star.select} />
-          <PaymentDetail t={selected} threshold={settings.threshold} onReview={star.review} />
+          <PaymentDetail t={selected} detail={star.detail} threshold={settings.threshold} onReview={star.review} onRefund={star.refund} />
         </div>
 
         <div className="row">
           <ReviewQueue queue={queue} waiting={stats?.held} onPick={star.select} onReview={star.review} selectedId={selected?.id} />
+          <Rules
+            rules={star.rules}
+            schema={star.ruleSchema}
+            merchants={star.accounts.filter((a) => a.kind === 'merchant')}
+            sandbox={settings.sandbox}
+            onAdd={star.addRule}
+            onToggle={star.toggleRule}
+            onDelete={star.deleteRule}
+          />
+        </div>
+
+        <div className="row">
+          <Disputes disputes={star.disputes} stats={stats} settings={settings} onPick={pickPayment} />
           <StressTest stress={star.stress} onRun={star.runStress} />
         </div>
+
+        <Webhooks webhooks={star.webhooks} sandbox={settings.sandbox} onMode={star.setMerchantMode} />
 
         <ModelCard model={model} />
 

@@ -2,15 +2,19 @@
 
 A payments ledger that checks every card payment for fraud before any money moves.
 
-Star scores each payment with a model trained on 284,807 real card transactions. Safe payments post to a double-entry ledger in milliseconds. Risky ones are held for a person to approve or reject, and no money moves until they decide. A live dashboard shows every payment, the reasons behind each score, and proof that the books still balance.
+Star scores each payment with a model trained on 284,807 real card transactions and checks it against fraud rules you can edit. Safe payments post to a double-entry ledger in milliseconds. Risky ones are held for a person to approve or reject, and no money moves until they decide. Refunds and chargebacks send money back without ever editing history, and every change reaches the merchant as a signed webhook. A live dashboard shows all of it, along with proof that the books still balance.
 
 ## What it does
 
 - **Scores every payment** with LightGBM and explains each score with its top four reasons (SHAP values).
 - **Keeps a double-entry ledger.** Every posted transfer writes entries that sum to zero, and every balance always equals the sum of its entries.
 - **Holds risky payments for review.** A held payment moves no money until someone approves it.
+- **Lets you write fraud rules.** Rules like "review anything over $2,000" or "block very risky payments over $500" run next to the model. Block wins, then allow, then review, and each payment records the rule that decided it.
+- **Handles refunds and chargebacks.** Money goes back as new transfers, never as edits. Refunds can be partial, and together they can never return more than the payment was for, even when several race each other. Frauds that get through come back as chargebacks with a fee, so every miss has a dollar cost.
+- **Sends webhooks that don't get lost.** Each change writes its event in the same database transaction as the money movement (a transactional outbox). A relay signs each delivery with HMAC-SHA256, retries failures with exponential backoff, and merchants ignore repeats.
 - **Is safe to retry.** Each payment carries an idempotency key. A client that retries gets the original result back and is never charged twice. Reusing a key for a different payment is refused with 409.
 - **Stays correct under load.** Account rows are locked in a fixed order, so concurrent payments can't overdraw an account or deadlock. A built-in stress test fires 1,000 payments at once with duplicate retries mixed in, then checks the books.
+- **Is tested with random sequences.** Hypothesis plays out thousands of random payments, retries, reviews, refunds and chargebacks, and checks the books after every step.
 - **Streams everything live** to a React dashboard over server-sent events.
 
 ## How it works
@@ -19,11 +23,14 @@ Star scores each payment with a model trained on 284,807 real card transactions.
 flowchart LR
   C[Client or live replay] -->|POST /v1/payments<br/>Idempotency-Key| A[FastAPI]
   A --> S[Fraud score<br/>LightGBM + SHAP]
-  S -->|below threshold| P[Post to ledger]
-  S -->|at or above threshold| H[Hold for review]
+  S --> RU{Fraud rules}
+  RU -->|block| D[Declined]
+  RU -->|allow, or score below the line| P[Post to ledger]
+  RU -->|review, or score at or above the line| H[Hold for review]
   H -->|approve| P
   H -->|reject| R[Rejected, nothing moves]
-  P --> DB[(Postgres)]
+  P -->|entries + outbox event,<br/>one transaction| DB[(Postgres)]
+  DB --> WH[Webhook relay<br/>signed, retried] --> M[Merchant servers]
   A -->|server-sent events| W[React dashboard]
 ```
 
@@ -34,6 +41,26 @@ flowchart LR
 - `GET /v1/ledger/check` proves it: all entries sum to zero, each transfer's entries sum to zero, every balance matches its entries, and no customer is below zero.
 - **Locking.** On Postgres, a transfer locks both account rows with `SELECT … FOR NO KEY UPDATE`, always in sorted id order, so two transfers can never end up waiting on each other forever. It uses `FOR NO KEY UPDATE` rather than `FOR UPDATE` because inserting an entry takes a `KEY SHARE` lock on the account it references (the foreign key). `FOR UPDATE` conflicts with that lock and deadlocked under load in testing. On SQLite, each transaction takes the write lock up front (`BEGIN IMMEDIATE`).
 - **Idempotency.** Keys are unique, and each transfer stores a hash of its request. Same key and same request returns the original result with `Idempotent-Replayed: true`. Same key with a different request returns 409. When two identical requests race, the unique index lets one win and the other returns the winner's result.
+
+### Fraud rules
+
+- A rule is up to three conditions on the amount, risk score, hour of day or merchant, plus an action: block (decline it), allow (post it even if the model would hold it) or review (hold it for a person).
+- When several rules match, block wins, then allow, then review. When none match, the score and the review threshold decide.
+- Each payment stores the rule that decided it, so the dashboard can say "Blocked by the rule …" and count how many payments each rule decided.
+
+### Refunds and chargebacks
+
+- A refund is a new transfer from the merchant back to the customer. The original payment is never changed.
+- Before refunding, Star locks the payment's row and checks what's left, so refunds racing each other can never return more than the payment was for. `GET /v1/ledger/check` verifies this for every payment.
+- A payment the dataset marks as fraud that still posts (the model missed it, a rule allowed it, or a reviewer approved it) comes back as a chargeback, plus a $15 fee for the merchant. In real life that takes weeks; the sandbox waits 30 seconds.
+- Merchants can go below zero after chargebacks, because they owe the platform, as with real card processors. Customers never can.
+
+### Webhooks
+
+- Every state change writes an event row in the same transaction as its ledger entries (a transactional outbox). There is never a payment without its event, or an event for a change that rolled back.
+- A relay turns each event into a delivery per merchant endpoint, claims due deliveries with `FOR UPDATE SKIP LOCKED` on Postgres (so several relays could share the work), signs them the way Stripe does (`Star-Signature: t=…,v1=HMAC-SHA256(secret, "t.body")`) and POSTs them.
+- Failures retry with exponential backoff and jitter: about 2, 4, 8 seconds and so on, capped at 60. After 8 attempts a delivery is marked dead.
+- Delivery is at least once. The demo merchant servers at `/demo/merchants/{id}/webhooks` check the signature and timestamp and ignore event ids they've already handled. The dashboard can switch them to flaky or down to show the retries.
 
 ### Fraud model
 
@@ -59,7 +86,14 @@ flowchart LR
 | `POST` | `/v1/payments` | Score a card payment, then post it, hold it or decline it. Needs an `Idempotency-Key` header. |
 | `POST` | `/v1/transfers/{id}/approve` | Approve a held payment. Money moves now. |
 | `POST` | `/v1/transfers/{id}/reject` | Reject a held payment. Nothing moves. |
-| `GET` | `/v1/transfers/{id}` | One transfer with its score and reasons. |
+| `GET` | `/v1/transfers/{id}` | One transfer with its score and reasons. A card payment also lists its refunds and chargebacks. |
+| `POST` | `/v1/payments/{id}/refund` | Refund all or part of a posted payment. Needs an `Idempotency-Key` header. |
+| `GET` | `/v1/rules` | Fraud rules, with how many payments each one decided. |
+| `POST` | `/v1/rules` | Add a rule (sandbox only). |
+| `PATCH` | `/v1/rules/{id}` | Turn a rule on or off (sandbox only). |
+| `DELETE` | `/v1/rules/{id}` | Delete a rule (sandbox only). |
+| `GET` | `/v1/webhooks` | Delivery counts and the latest deliveries. |
+| `PATCH` | `/v1/webhooks` | Make the demo merchant servers up, flaky or down (sandbox only). |
 | `GET` | `/v1/accounts` | All accounts and balances. |
 | `GET` | `/v1/ledger/check` | Prove the books balance. |
 | `GET` | `/v1/model` | Model card: test metrics, baseline, feature importance. |
@@ -117,7 +151,9 @@ python -m pytest -q
 STAR_TEST_DATABASE_URL=postgresql://user@localhost/star_test python -m pytest -q   # same tests on Postgres
 ```
 
-The tests cover double-entry balance, idempotent retries, key conflicts, declines for missing funds, the review flow, 600 concurrent transfers across 16 threads with duplicate keys mixed in, the stress test, and the API. They use a small stand-in model trained on generated data, which is built on the first run. GitHub Actions runs them on SQLite and on Postgres 16 for every push.
+The tests cover double-entry balance, idempotent retries, key conflicts, declines for missing funds, the review flow, 600 concurrent transfers across 16 threads with duplicate keys mixed in, rules and their precedence, partial refunds and chargebacks, 30 refunds racing on one payment, the outbox, webhook signatures, retries, dead deliveries and ignored repeats, the stress test, and the API. They use a small stand-in model trained on generated data, which is built on the first run. GitHub Actions runs them on SQLite and on Postgres 16 for every push.
+
+`tests/test_properties.py` is a Hypothesis state machine. It plays out random sequences of payments, retries, reused keys, reviews, refunds, chargebacks, top-ups, rule changes and threshold changes. After every step it checks that the books balance, that every balance matches a simple model of what it should be, that refunds never exceed their payment, and that each change wrote exactly one event. CI runs 40 sequences of up to 30 steps on each database, and a longer run of 500 sequences of up to 50 steps passed too. Set `STAR_PROPERTY_EXAMPLES` and `STAR_PROPERTY_STEPS` to search longer.
 
 ## Deploy
 
@@ -140,6 +176,10 @@ The free plan's disk is temporary, so the demo uses SQLite and starts fresh when
 | `REPLAY_PER_SECOND` | `1.2` | Average replayed payments per second. |
 | `SANDBOX` | `on` | Allow threshold changes and resets from the dashboard. |
 | `MAX_PAYMENTS` | `50000` | The sandbox starts over after this many payments. `0` turns this off. |
+| `CHARGEBACK_AFTER_SECONDS` | `30` | How long a fraud that got through takes to come back as a chargeback. |
+| `CHARGEBACK_FEE_CENTS` | `1500` | The fee a merchant pays for each chargeback. |
+| `WEBHOOKS` | `on` | Run the webhook relay. |
+| `WEBHOOK_BASE_URL` | `http://127.0.0.1:$PORT` | Where the demo merchant endpoints live. |
 
 Live traffic only flows while someone has the dashboard open, so an idle server writes nothing. The free plan sleeps when idle, so the first visit can take up to a minute.
 

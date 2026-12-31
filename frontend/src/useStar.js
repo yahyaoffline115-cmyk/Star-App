@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, streamUrl } from './api';
-import { count } from './format';
+import { count, money } from './format';
 
 const FEED_SIZE = 8;
 const FLOW_LIMIT = 10;
@@ -30,6 +30,12 @@ export function useStar() {
   const [selected, setSelected] = useState(null);
   const [stress, setStress] = useState({ running: false, summary: null, done: 0 });
   const [toast, setToast] = useState(null);
+  const [rules, setRules] = useState([]);
+  const [ruleSchema, setRuleSchema] = useState(null);
+  const [disputes, setDisputes] = useState([]);
+  const [webhooks, setWebhooks] = useState({ mode: 'up', counts: {}, recent: [], received: 0, policy: null });
+  // Extra facts about the selected card payment: what's left to refund, and its refunds and chargebacks.
+  const [detail, setDetail] = useState(null);
 
   const points = useRef([]);
   const known = useRef(new Map());
@@ -56,12 +62,34 @@ export function useStar() {
     }
   };
 
+  const loadDetail = useCallback(async (id) => {
+    try {
+      const d = await api(`/v1/transfers/${id}`);
+      if (selectedId.current === id) setDetail({ id, refundable_cents: d.refundable_cents ?? 0, reversals: d.reversals || [] });
+    } catch {
+      /* the payment may be gone after a reset */
+    }
+  }, []);
+
   const select = useCallback((t, byUser = true) => {
     if (!t) return;
     if (byUser) userPicked.current = true;
     selectedId.current = t.id;
     setSelected(t);
-  }, []);
+    setDetail(null);
+    if (t.kind === 'card_payment' && t.status === 'posted') loadDetail(t.id);
+  }, [loadDetail]);
+
+  // Pick a payment by id, even one that scrolled out of the live list.
+  const selectById = useCallback(async (id) => {
+    const cached = known.current.get(id);
+    if (cached) return select(cached);
+    try {
+      select(await api(`/v1/transfers/${id}`));
+    } catch (e) {
+      notify(e.message, 'amber');
+    }
+  }, [select, notify]);
 
   // Balances follow the stream: each posted transfer moves its amount from one account to another.
   const addMove = (deltas, t) => {
@@ -87,6 +115,11 @@ export function useStar() {
     setModel(data.model);
     setFeed([...data.recent].reverse().slice(0, FEED_SIZE));
     setQueue(data.review_queue);
+    setRules(data.rules || []);
+    setRuleSchema(data.rule_fields || null);
+    setDisputes([...(data.disputes || [])].reverse());
+    const stamp = Date.now();
+    setWebhooks({ ...data.webhooks, recent: [...(data.webhooks?.recent || [])].reverse().map((d) => ({ ...d, receivedAt: stamp })) });
     if (!userPicked.current) {
       const first = data.review_queue[0] || data.recent[data.recent.length - 1];
       if (first) select(first, false);
@@ -106,6 +139,11 @@ export function useStar() {
     const reviewed = [];
     const moved = [];
     const deltas = new Map();
+    const reversals = [];
+    const ruleHits = new Map();
+    const hookUpdates = [];
+    let rulesUpdate = null;
+    let hookMeta = null;
     const nowPerf = performance.now();
     for (const ev of events) {
       if (ev.stats) latestStats = ev.stats;
@@ -115,6 +153,7 @@ export function useStar() {
         addMove(deltas, t);
         if (t.kind !== 'card_payment') continue;
         remember(t);
+        if (t.rule) ruleHits.set(t.rule.id, (ruleHits.get(t.rule.id) || 0) + 1);
         stressCount.current += 1;
         points.current.push({ id: t.id, risk: t.risk ?? 0, status: t.status, at: nowPerf, born: nowPerf });
         fresh.push(t);
@@ -128,8 +167,19 @@ export function useStar() {
         remember(ev.transfer);
         addMove(deltas, ev.transfer);
         reviewed.push(ev.transfer);
+      } else if (ev.type === 'reversal') {
+        remember(ev.payment);
+        if (ev.replayed) continue;
+        addMove(deltas, ev.transfer);
+        if (ev.fee) addMove(deltas, ev.fee);
+        reversals.push(ev);
+      } else if (ev.type === 'rules') {
+        rulesUpdate = ev.rules;
+      } else if (ev.type === 'webhooks') {
+        hookUpdates.push(...ev.deliveries);
+        hookMeta = ev;
       } else if (ev.type === 'settings') {
-        setSettings(ev.settings);
+        setSettings((prev) => ({ ...prev, ...ev.settings }));
       } else if (ev.type === 'stress') {
         setStress({ running: false, summary: ev.summary, done: ev.summary.count });
         setBooks(ev.summary.books);
@@ -168,12 +218,44 @@ export function useStar() {
       const newestMoves = [...moved].reverse();
       setFlows((prev) => [...newestMoves, ...prev].slice(0, FLOW_LIMIT));
     }
+    if (rulesUpdate) setRules(rulesUpdate);
+    else if (ruleHits.size) setRules((prev) => prev.map((r) => (ruleHits.has(r.id) ? { ...r, hits: r.hits + ruleHits.get(r.id) } : r)));
+    if (reversals.length) {
+      const rows = reversals.map((ev) => ({ ...ev.transfer, fee_cents: ev.fee?.amount_cents ?? 0, payment: ev.payment }));
+      setDisputes((prev) => [...rows.reverse(), ...prev].slice(0, 12));
+      const mine = reversals.filter((ev) => ev.payment.id === selectedId.current);
+      if (mine.length) {
+        const last = mine[mine.length - 1];
+        const added = mine.flatMap((ev) => (ev.fee ? [ev.transfer, ev.fee] : [ev.transfer]));
+        setDetail((d) => (d && d.id === last.payment.id ? { ...d, refundable_cents: last.payment.refundable_cents, reversals: [...d.reversals, ...added] } : d));
+      }
+    }
+    if (hookUpdates.length || hookMeta) {
+      const stamp = Date.now();
+      setWebhooks((prev) => {
+        let recent = prev.recent;
+        if (hookUpdates.length) {
+          const byId = new Map(recent.map((d) => [d.id, d]));
+          for (const d of hookUpdates) byId.set(d.id, { ...d, receivedAt: stamp });
+          recent = [...byId.values()].sort((a, b) => b.id - a.id).slice(0, 12);
+        }
+        return {
+          ...prev,
+          recent,
+          counts: hookMeta?.counts ?? prev.counts,
+          mode: hookMeta?.mode ?? prev.mode,
+          received: hookMeta?.received ?? prev.received,
+        };
+      });
+    }
     setStress((s) => (s.running ? { ...s, done: stressCount.current - s.base } : s));
     const current = selectedId.current;
     const update = reviewed.find((t) => t.id === current);
-    if (update) setSelected(update);
-    else if (!userPicked.current && held.length) select(held[held.length - 1], false);
-  }, [load, select, notify]);
+    if (update) {
+      setSelected(update);
+      if (update.status === 'posted') loadDetail(update.id);
+    } else if (!userPicked.current && held.length) select(held[held.length - 1], false);
+  }, [load, select, notify, loadDetail]);
 
   useEffect(() => {
     let source;
@@ -209,8 +291,10 @@ export function useStar() {
       };
     };
     connect();
+    // Top-ups and fees happen on the server too, so refresh the books and balances now and then.
     const booksTimer = setInterval(() => {
       api('/v1/ledger/check').then(setBooks).catch(() => {});
+      api('/v1/accounts').then(setAccounts).catch(() => {});
     }, 8000);
     return () => {
       stopped = true;
@@ -288,10 +372,67 @@ export function useStar() {
     }
   }, [notify]);
 
+  const refund = useCallback(async (id, amountCents) => {
+    const random = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}${Math.random()}`;
+    try {
+      const r = await api(`/v1/payments/${id}/refund`, {
+        method: 'POST',
+        body: amountCents ? { amount_cents: amountCents } : {},
+        headers: { 'Idempotency-Key': `refund_${random.replace(/[^a-z0-9]/gi, '')}`.slice(0, 60) },
+      });
+      const left = r.refundable_cents ? `${money(r.refundable_cents)} is left to refund.` : 'Nothing is left to refund.';
+      notify(`Refunded ${money(r.refund.amount_cents)} to ${r.refund.to.name}. ${left}`, 'blue');
+      return true;
+    } catch (e) {
+      notify(e.message, 'amber');
+      return false;
+    }
+  }, [notify]);
+
+  const addRule = useCallback(async (body) => {
+    try {
+      const rule = await api('/v1/rules', { method: 'POST', body });
+      notify(`Rule added: ${rule.name}. It applies from the next payment.`, 'blue');
+      return true;
+    } catch (e) {
+      notify(e.message, 'amber');
+      return false;
+    }
+  }, [notify]);
+
+  const toggleRule = useCallback(async (id, enabled) => {
+    setRules((prev) => prev.map((r) => (r.id === id ? { ...r, enabled } : r)));
+    try {
+      await api(`/v1/rules/${id}`, { method: 'PATCH', body: { enabled } });
+    } catch (e) {
+      notify(e.message, 'amber');
+    }
+  }, [notify]);
+
+  const deleteRule = useCallback(async (id) => {
+    setRules((prev) => prev.filter((r) => r.id !== id));
+    try {
+      await api(`/v1/rules/${id}`, { method: 'DELETE' });
+    } catch (e) {
+      notify(e.message, 'amber');
+    }
+  }, [notify]);
+
+  const setMerchantMode = useCallback(async (mode) => {
+    setWebhooks((w) => ({ ...w, mode }));
+    try {
+      await api('/v1/webhooks', { method: 'PATCH', body: { mode } });
+    } catch (e) {
+      notify(e.message, 'amber');
+    }
+  }, [notify]);
+
   const lookup = useCallback((id) => known.current.get(id) || null, []);
 
   return {
     ready, waking, error, connection, accounts, stats, books, settings, model, feed, queue, flows, selected, stress, toast,
-    points, lookup, select, setThreshold, togglePause, simulate, retryLast, review, runStress, reset,
+    rules, ruleSchema, disputes, webhooks, detail,
+    points, lookup, select, selectById, setThreshold, togglePause, simulate, retryLast, review, runStress, reset,
+    refund, addRule, toggleRule, deleteRule, setMerchantMode,
   };
 }
