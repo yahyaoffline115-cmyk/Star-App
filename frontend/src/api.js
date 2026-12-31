@@ -1,5 +1,6 @@
-// In production VITE_API_URL points at the API (for example https://star-api.onrender.com).
-// In development it is empty and Vite proxies /v1 to the local API.
+// Empty by default: the API serves the dashboard, so requests go to the same address.
+// In development Vite proxies /v1 to the local API. Set VITE_API_URL only if the
+// dashboard is hosted somewhere else.
 const BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
 export async function api(path, { method = 'GET', body, headers } = {}) {

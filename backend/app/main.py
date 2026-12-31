@@ -9,6 +9,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -277,3 +278,11 @@ async def reset(request: Request):
     """Sandbox only: wipe the ledger and start over with fresh accounts."""
     await start_over(eng(request), "manual")
     return {"ok": True}
+
+
+# ---- dashboard -----------------------------------------------------------------------
+
+# One server for everything: when the dashboard has been built, serve it next to the API.
+# Mounted last, so every API route above wins.
+if settings.web_dir.is_dir():
+    app.mount("/", StaticFiles(directory=settings.web_dir, html=True), name="dashboard")

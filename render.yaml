@@ -1,21 +1,19 @@
-# Render blueprint for the Star API. The database is Postgres on Neon: paste its
-# connection string into DATABASE_URL in the Render dashboard. Never commit it.
+# Render blueprint: one free web service runs the API and serves the dashboard.
+#
+# The free plan's disk is temporary, so the demo starts fresh (SQLite) whenever the server
+# wakes up. To keep data, add DATABASE_URL in the Render dashboard with a Postgres connection
+# string, for example a free Neon database. Never commit it.
 services:
   - type: web
-    name: star-api
+    name: star-ledger
     runtime: python
-    rootDir: backend
     plan: free
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    buildCommand: bash scripts/render-build.sh
+    startCommand: cd backend && uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION
         value: 3.13.1
-      - key: DATABASE_URL
-        sync: false
-      - key: CORS_ORIGINS
-        sync: false
       - key: REPLAY_PER_SECOND
         value: "1.2"
       - key: SANDBOX
