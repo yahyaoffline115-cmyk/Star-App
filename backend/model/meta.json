@@ -1,0 +1,204 @@
+{
+  "name": "LightGBM",
+  "stand_in": false,
+  "data": "Kaggle credit card fraud dataset (ULB Machine Learning Group): 284,807 real European card transactions from September 2013",
+  "features": [
+    "V1",
+    "V2",
+    "V3",
+    "V4",
+    "V5",
+    "V6",
+    "V7",
+    "V8",
+    "V9",
+    "V10",
+    "V11",
+    "V12",
+    "V13",
+    "V14",
+    "V15",
+    "V16",
+    "V17",
+    "V18",
+    "V19",
+    "V20",
+    "V21",
+    "V22",
+    "V23",
+    "V24",
+    "V25",
+    "V26",
+    "V27",
+    "V28",
+    "Amount",
+    "Hour"
+  ],
+  "threshold": 0.21243096574663783,
+  "metrics": {
+    "pr_auc": 0.7366,
+    "roc_auc": 0.9555,
+    "valid_pr_auc": 0.8496,
+    "trees": 451,
+    "threshold": 0.212431,
+    "catch_rate": 0.7308,
+    "flag_accuracy": 0.7755,
+    "caught": 38,
+    "missed": 14,
+    "false_alarms": 11,
+    "true_negatives": 42659,
+    "false_alarm_rate": 0.000258,
+    "fraud_dollars_caught": 0.609
+  },
+  "baseline": {
+    "name": "Logistic regression",
+    "pr_auc": 0.7165,
+    "roc_auc": 0.978,
+    "threshold": 0.999998,
+    "catch_rate": 0.6346,
+    "flag_accuracy": 0.9429,
+    "caught": 33,
+    "missed": 19,
+    "false_alarms": 2,
+    "true_negatives": 42668,
+    "false_alarm_rate": 4.7e-05,
+    "fraud_dollars_caught": 0.5024
+  },
+  "importance": [
+    {
+      "feature": "V14",
+      "share": 0.8658
+    },
+    {
+      "feature": "V4",
+      "share": 0.0195
+    },
+    {
+      "feature": "V7",
+      "share": 0.0187
+    },
+    {
+      "feature": "V12",
+      "share": 0.0137
+    },
+    {
+      "feature": "V8",
+      "share": 0.0077
+    },
+    {
+      "feature": "V10",
+      "share": 0.0069
+    },
+    {
+      "feature": "V23",
+      "share": 0.0044
+    },
+    {
+      "feature": "V28",
+      "share": 0.0041
+    },
+    {
+      "feature": "V11",
+      "share": 0.004
+    },
+    {
+      "feature": "Amount",
+      "share": 0.004
+    },
+    {
+      "feature": "V3",
+      "share": 0.0038
+    },
+    {
+      "feature": "V20",
+      "share": 0.0035
+    },
+    {
+      "feature": "V19",
+      "share": 0.0034
+    },
+    {
+      "feature": "V2",
+      "share": 0.0031
+    },
+    {
+      "feature": "V9",
+      "share": 0.0031
+    },
+    {
+      "feature": "Hour",
+      "share": 0.003
+    },
+    {
+      "feature": "V1",
+      "share": 0.0029
+    },
+    {
+      "feature": "V26",
+      "share": 0.0029
+    },
+    {
+      "feature": "V21",
+      "share": 0.0027
+    },
+    {
+      "feature": "V5",
+      "share": 0.0026
+    },
+    {
+      "feature": "V25",
+      "share": 0.0026
+    },
+    {
+      "feature": "V18",
+      "share": 0.0025
+    },
+    {
+      "feature": "V6",
+      "share": 0.0022
+    },
+    {
+      "feature": "V15",
+      "share": 0.0021
+    },
+    {
+      "feature": "V27",
+      "share": 0.0021
+    },
+    {
+      "feature": "V17",
+      "share": 0.0019
+    },
+    {
+      "feature": "V22",
+      "share": 0.0019
+    },
+    {
+      "feature": "V24",
+      "share": 0.0019
+    },
+    {
+      "feature": "V13",
+      "share": 0.0015
+    },
+    {
+      "feature": "V16",
+      "share": 0.0013
+    }
+  ],
+  "split": {
+    "train": {
+      "rows": 199364,
+      "frauds": 384
+    },
+    "valid": {
+      "rows": 42721,
+      "frauds": 56
+    },
+    "test": {
+      "rows": 42722,
+      "frauds": 52
+    }
+  },
+  "trained_at": "2026-12-31T21:18:45+00:00"
+}

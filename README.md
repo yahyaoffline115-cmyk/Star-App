@@ -70,6 +70,21 @@ flowchart LR
 - **Model:** LightGBM, compared against a logistic regression baseline.
 - **Threshold:** chosen on the validation set (best F1). Every reported number comes from the untouched test set.
 - **Reasons:** each score comes with per-feature SHAP contributions from LightGBM, and the dashboard shows the top four.
+### Results on the held-out test set
+
+The test set is the last 15% of the timeline: 42,722 transactions, 52 of them fraud. Nothing in it was used for training or for picking the threshold.
+
+| | LightGBM | Logistic regression (baseline) |
+| --- | --- | --- |
+| Precision-recall AUC | **0.737** | 0.717 |
+| ROC AUC | 0.956 | **0.978** |
+| Fraud caught (recall) | **73%** (38 of 52) | 63% (33 of 52) |
+| Flags that were really fraud (precision) | 78% | **94%** |
+| Normal payments flagged | 11 of 42,670 (0.03%) | **2** of 42,670 |
+| Fraud dollars caught | **61%** | 50% |
+
+LightGBM catches more fraud and more of the money; the baseline raises fewer false alarms. With only 52 frauds in the test set, these numbers can move several points from one time window to another, so treat the gap as a trade-off rather than a clear win. Precision-recall AUC is the headline number because fraud is 0.17% of transactions, where accuracy is meaningless (calling everything normal would be 99.8% accurate).
+
 - **Live replay:** the server replays held-out test transactions (every test fraud plus 6,000 normal payments) as live traffic, arriving at random intervals. Each one is given a made-up customer and merchant. The real labels are known, so the dashboard shows when the model was right and when it was wrong.
 
 ### Dashboard
