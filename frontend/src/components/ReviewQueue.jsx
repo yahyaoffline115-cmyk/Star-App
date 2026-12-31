@@ -1,14 +1,15 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { money, risk } from '../format';
+import { count, money, risk } from '../format';
 import { spring, usePrefersReducedMotion } from '../motion';
 
-export default function ReviewQueue({ queue, onPick, onReview, selectedId }) {
+export default function ReviewQueue({ queue, waiting, onPick, onReview, selectedId }) {
   const reduced = usePrefersReducedMotion();
+  const total = Math.max(waiting ?? 0, queue.length);
   return (
     <section className="card queue" aria-labelledby="queue-title">
       <div className="card-head">
         <h2 id="queue-title">Review queue</h2>
-        <span className="pill tone-amber">{queue.length} waiting</span>
+        <span className="pill tone-amber">{count(total)} waiting</span>
       </div>
       <p className="muted small">Held payments move no money until someone approves them.</p>
       {queue.length === 0 ? (

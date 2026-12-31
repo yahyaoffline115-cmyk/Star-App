@@ -93,7 +93,7 @@ export default function App() {
               </div>
               <div className="kpi">
                 <span className="kpi-label">Waiting for review</span>
-                <AnimatedNumber className="kpi-value num" value={stats?.held ?? queue.length} format={fmtCount} />
+                <AnimatedNumber className="kpi-value num" value={Math.max(stats?.held ?? 0, queue.length)} format={fmtCount} />
                 <span className="muted small">{count(stats?.false_alarms)} false alarms so far</span>
               </div>
               <div className="kpi">
@@ -170,7 +170,7 @@ export default function App() {
         </div>
 
         <div className="row">
-          <ReviewQueue queue={queue} onPick={star.select} onReview={star.review} selectedId={selected?.id} />
+          <ReviewQueue queue={queue} waiting={stats?.held} onPick={star.select} onReview={star.review} selectedId={selected?.id} />
           <StressTest stress={star.stress} onRun={star.runStress} />
         </div>
 
