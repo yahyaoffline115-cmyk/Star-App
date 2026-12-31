@@ -37,3 +37,11 @@ export const STATUS = {
   declined: { label: 'Declined', tone: 'gray' },
   rejected: { label: 'Rejected', tone: 'gray' },
 };
+
+export const ACTION = {
+  block: { label: 'Block', tone: 'red' },
+  allow: { label: 'Allow', tone: 'green' },
+  review: { label: 'Review', tone: 'amber' },
+};
+
+export const KIND = { refund: 'Refund', chargeback: 'Chargeback', chargeback_fee: 'Chargeback fee' };
